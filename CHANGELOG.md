@@ -1,3 +1,22 @@
+# 3.1
+
+## New
+- **Screen recording** (⌥⌘R, or the toolbar). Saves the phone's picture and sound to Movies as a QuickTime movie, at the quality you see. Turning the phone starts a second file.
+- **Phone Files** (⇧⌘F). Browse the phone's storage, open files, copy them to Downloads, drag files in, make folders and delete.
+- **Sign-in codes.** A notification with a one-time code gets a Copy button, also in the menu bar. Settings can copy codes automatically; this is off at first.
+- **Clipboard to Mac**, a Quick Settings tile in the Connector.
+- **Watch Only** (View menu) keeps clicks and typing from reaching the phone, for demonstrations.
+- Copy a screenshot to the clipboard (⇧⌘S).
+- A warning when the phone's battery falls to 20% and 10%.
+- Pause banners for an hour from the menu bar.
+- Settings for 30, 60 or 120 frames per second and for opening at login, and a Phone Details button.
+
+## Problems fixed
+- Sending a file to the phone replaced any file in Downloads with the same name. The new file now gets a number.
+- The app tried a saved Wi-Fi address only once, so a phone that came back to the network stayed disconnected until you reopened the app.
+- After stopping and restarting Ring My Phone, the first ring's timer made the second one look finished.
+- Photos with a space or # in their name could be missing from the phone's gallery after being sent.
+
 # 3.0
 
 ## Problems fixed

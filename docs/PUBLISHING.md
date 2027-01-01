@@ -44,5 +44,7 @@ With a real phone, ideally one Pixel and one Samsung:
 - Open an app in its own window and resize it.
 - Install the Connector, reply to a WhatsApp message and an RCS message, and send a long text.
 - Receive a call, and decline it from the Mac.
-- Share a photo and a link with "Send to Mac".
+- Share a photo and a link with "Send to Mac". Use the Clipboard to Mac tile.
+- Record the screen for a minute with music playing, and turn the phone halfway. Check that picture and sound stay together.
+- In Phone Files, open a photo, drag a file in, and delete it again.
 - Put the Mac to sleep for a minute, then wake it.
