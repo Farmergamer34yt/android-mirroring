@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func lock() {
         guard Prefs.requireUnlock, hiddenByLock.isEmpty else { return }
         AppWindowController.closeAll()
+        FileBrowserController.closeAll()
         mirror.endSession()
         hiddenByLock = [mirror.window, messages.window].compactMap { $0 }.filter { $0.isVisible }
         hiddenByLock.forEach { $0.orderOut(nil) }
@@ -88,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         AppWindowController.closeAll()
         mirror.endSession()
+        mirror.waitForRecording()
         AndroidMessageStore.shared.save()
         DeviceManager.shared.stop()
     }
@@ -162,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let file = menu("File")
         add(file, "New Message", #selector(newMessage), "n", target: self)
+        add(file, "Phone Files", #selector(MirrorWindowController.actionFiles), "f", [.command, .shift], target: mirror)
         add(file, "Sync Now", #selector(sync), "r", target: self)
         file.addItem(.separator())
         add(file, "Close Window", #selector(closeWindow), "w", target: self)
@@ -189,8 +192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         add(view, "Smaller", #selector(MirrorWindowController.actionSmaller), "-", target: mirror)
         add(view, "Keep in Front", #selector(MirrorWindowController.actionToggleAlwaysOnTop), "t", target: mirror)
 
+        add(view, "Watch Only", #selector(MirrorWindowController.actionToggleWatchOnly), target: mirror)
+
         let phone = menu("Phone")
         add(phone, "Take Screenshot", #selector(MirrorWindowController.actionScreenshot), "s", target: mirror)
+        add(phone, "Copy Screenshot", #selector(MirrorWindowController.actionCopyScreenshot), "s", [.command, .shift], target: mirror)
+        add(phone, "Record Screen", #selector(MirrorWindowController.actionToggleRecording), "r", [.command, .option], target: mirror)
         add(phone, "Rotate", #selector(MirrorWindowController.actionRotate), target: mirror)
         add(phone, "Turn the Phone's Own Screen On or Off", #selector(MirrorWindowController.actionTogglePhoneScreen), "l", target: mirror)
         add(phone, "Lock or Wake", #selector(MirrorWindowController.actionLock), "l", [.command, .shift], target: mirror)

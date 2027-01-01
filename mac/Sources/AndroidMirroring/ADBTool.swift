@@ -170,35 +170,67 @@ final class ADBTool {
 
     // MARK: Files
 
+    private func screenPNG(_ serial: String) -> Data? {
+        let r = run(["-s", serial, "exec-out", "screencap", "-p"], timeout: 15)
+        return r.ok && r.stdout.starts(with: [0x89, 0x50, 0x4E, 0x47]) ? r.stdout : nil
+    }
+
+    func captureScreen(serial: String, completion: @escaping (Data?) -> Void) { background({ self.screenPNG(serial) }, completion) }
+
     func takeScreenshot(serial: String, completion: @escaping (URL?) -> Void) {
         background({
-            let r = self.run(["-s", serial, "exec-out", "screencap", "-p"], timeout: 15)
-            guard r.ok, r.stdout.starts(with: [0x89, 0x50, 0x4E, 0x47]),
+            guard let png = self.screenPNG(serial),
                   let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return nil }
             let df = DateFormatter()
             df.locale = Locale(identifier: "en_US_POSIX")
             df.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
             let url = SharedFile.uniqueURL(in: desktop, name: "Phone Screenshot \(df.string(from: Date())).png")
-            return (try? r.stdout.write(to: url)) != nil ? url : nil
+            return (try? png.write(to: url)) != nil ? url : nil
         }, completion)
     }
 
-    /// Installs an APK, or copies any other file or folder to the phone's Downloads. Large files take as long as they need.
-    func send(serial: String, url: URL, completion: @escaping (Bool, String) -> Void) {
+    /// Installs an APK, or copies any other file or folder to a folder on the phone. Large files take as long as they need.
+    /// An existing file with the same name is never replaced: the new one gets a number.
+    func send(serial: String, url: URL, to folder: String = "/sdcard/Download", completion: @escaping (Bool, String) -> Void) {
         background({ () -> (Bool, String) in
             let name = url.lastPathComponent
-            if url.pathExtension.lowercased() == "apk" {
+            if folder == "/sdcard/Download", url.pathExtension.lowercased() == "apk" {
                 let r = self.run(["-s", serial, "install", "-r", url.path], timeout: nil)
                 return r.ok && r.combined.contains("Success") ? (true, "Installed \(name)") : (false, "Couldn't install \(name)")
             }
-            let remote = "/sdcard/Download/\(name)"
+            let free = self.shell(serial, PhoneFiles.freePathCommand(folder: folder, name: name))
+            guard free.ok, let remote = PhoneFiles.checked(free.out) else { return (false, "Couldn't send \(name)") }
             guard self.run(["-s", serial, "push", url.path, remote], timeout: nil).ok else {
                 return (false, "Couldn't send \(name)")
             }
             // Without a scan, new photos and videos don't appear in the phone's gallery.
-            self.shell(serial, "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d \(shellQuote("file://" + remote))", timeout: 5)
-            return (true, "Sent \(name) to Downloads on your phone")
+            self.shell(serial, "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d \(shellQuote(URL(fileURLWithPath: remote).absoluteString))", timeout: 5)
+            return (true, folder == "/sdcard/Download" ? "Sent \(name) to Downloads on your phone" : "Sent \(name)")
         }, { completion($0.0, $0.1) })
+    }
+
+    func listFiles(serial: String, folder: String, completion: @escaping ([PhoneFile]?) -> Void) {
+        background({
+            let r = self.shell(serial, PhoneFiles.listCommand(folder), timeout: 20)
+            // find prints what it can and then fails if one item can't be read, so only an empty failure counts.
+            let files = PhoneFiles.parse(r.out)
+            return r.ok || !files.isEmpty ? files : nil
+        }, completion)
+    }
+
+    func copyFromPhone(serial: String, path: String, to destination: URL, completion: @escaping (Bool) -> Void) {
+        background({ self.run(["-s", serial, "pull", "-a", path, destination.path], timeout: nil).ok }, completion)
+    }
+
+    func runFileCommand(serial: String, _ command: String, completion: @escaping (Bool) -> Void) {
+        background({ self.shell(serial, command, timeout: 60).ok }, completion)
+    }
+
+    func phoneDetails(serial: String, completion: @escaping (PhoneDetails?) -> Void) {
+        background({
+            let r = self.shell(serial, PhoneDetails.command, timeout: 10)
+            return r.out.isEmpty ? nil : PhoneDetails(r.out)
+        }, completion)
     }
 
     // MARK: Messages, when there is no Connector

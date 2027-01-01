@@ -59,6 +59,7 @@ final class AppWindowController: NSWindowController, NSWindowDelegate, ScrcpySes
         var options = ScrcpySession.Options()
         options.audio = false // the phone window carries the sound
         options.highQuality = Prefs.highQuality
+        options.maxFPS = Prefs.maxFPS
         options.app = (app.packageName, Scrcpy.NewDisplay(width: d.width, height: d.height, dpi: 320))
         let s = ScrcpySession(device: device, options: options)
         s.delegate = self

@@ -36,6 +36,7 @@ final class ConnectorManager {
     private(set) var connectorVersion = ""
     private(set) var nowPlaying: NowPlaying?
     private(set) var isRinging = false
+    private var ringCount = 0
     var isConnected: Bool { state == .connected }
 
     var onEvent: ((String, ConnectorClient.Payload) -> Void)?
@@ -207,9 +208,12 @@ final class ConnectorManager {
         request(next ? "ring.start" : "ring.stop") { [weak self] r in
             guard let self = self, case .success = r else { return }
             self.isRinging = next
+            self.ringCount += 1
+            let ring = self.ringCount
             NotificationCenter.default.post(name: .connectorDidChange, object: nil)
             if next { // the phone stops by itself after 30 seconds
                 DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                    guard self?.ringCount == ring else { return } // it has been stopped, and maybe started again, since
                     self?.isRinging = false
                     NotificationCenter.default.post(name: .connectorDidChange, object: nil)
                 }

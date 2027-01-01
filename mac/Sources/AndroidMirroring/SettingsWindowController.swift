@@ -1,5 +1,6 @@
 import Cocoa
 import MirrorCore
+import ServiceManagement
 
 /// A checkbox that remembers what it does.
 private final class SettingCheckbox: NSButton {
@@ -147,6 +148,14 @@ final class SettingsWindowController: NSWindowController {
             row("Appearance of Messages:", SettingPopup([("system", "Same as macOS"), ("light", "Light"), ("dark", "Dark")],
                                                         selected: Prefs.appearance) { [weak self] in Prefs.appearance = $0; self?.onAppearanceChange?() }),
             SettingCheckbox("Show in the menu bar", on: Prefs.showMenuBarItem) { [weak self] in Prefs.showMenuBarItem = $0; self?.onMenuBarChange?() },
+            SettingCheckbox("Open when I log in", on: SMAppService.mainApp.status == .enabled) { [weak self] on in
+                do {
+                    if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                } catch {
+                    FloatingBannerManager.shared.showMessage(title: "Couldn't change login items", body: error.localizedDescription)
+                    self?.panes.forEach { $0.reload() }
+                }
+            },
             SettingCheckbox("Keep running when all windows are closed", on: Prefs.keepRunning) { Prefs.keepRunning = $0 },
             note("Notifications and calls from your phone keep arriving while the app is running.")
         ]
@@ -160,6 +169,10 @@ final class SettingsWindowController: NSWindowController {
             note("Needs Android 11 or later. Calls always stay on the phone."),
             SettingCheckbox("High picture quality", on: Prefs.highQuality) { [weak self] in Prefs.highQuality = $0; self?.onMirrorChange?() },
             note("Turn this off if the picture stutters on slow Wi-Fi."),
+            row("Frames per second, at most:", SettingPopup([("30", "30"), ("60", "60"), ("120", "120")], selected: "\(Prefs.maxFPS)") { [weak self] value in
+                Prefs.maxFPS = Int(value) ?? 60
+                self?.onMirrorChange?()
+            }),
             SettingCheckbox("Share the clipboard while the phone screen is open", on: Prefs.syncClipboard) { Prefs.syncClipboard = $0 },
             SettingCheckbox("Show messaging apps below the phone", on: Prefs.showMessagingDock) { [weak self] in Prefs.showMessagingDock = $0; self?.onMirrorChange?() }
         ]
@@ -181,6 +194,8 @@ final class SettingsWindowController: NSWindowController {
                 }
             }),
             note("Notification Center follows your Focus settings. This app's own banners show even during a Focus."),
+            SettingCheckbox("Copy sign-in codes to the clipboard as they arrive", on: Prefs.autoCopyCodes) { Prefs.autoCopyCodes = $0 },
+            SettingCheckbox("Warn me when the phone's battery is low", on: Prefs.batteryAlerts) { Prefs.batteryAlerts = $0 },
             SettingButton("Show a Test Banner") { monitor.sendTest() }
         ]
         let muted = Prefs.mutedPackages.sorted()
@@ -207,6 +222,14 @@ final class SettingsWindowController: NSWindowController {
             views.append(SettingButton("Use \(dev.model) (\(dev.isWireless ? "Wi-Fi" : "USB"))") { dm.setActiveDevice(dev) })
         }
         views.append(SettingButton("Pair a Phone with a QR Code…") { [weak self] in self?.onPair?() })
+        if let dev = dm.activeDevice {
+            views.append(SettingButton("Phone Details") {
+                result.stringValue = "Reading…"
+                ADBTool.shared.phoneDetails(serial: dev.serial) { details in
+                    result.stringValue = details.map { Self.describe($0) } ?? "Your phone didn't answer"
+                }
+            })
+        }
         if dm.activeDevice?.isWireless == false {
             views.append(SettingButton("Switch from USB to Wi-Fi") {
                 result.stringValue = "Switching…"
@@ -228,6 +251,15 @@ final class SettingsWindowController: NSWindowController {
         views.append(note("Only needed on networks where your phone doesn't appear by itself. The address is on the phone's Wireless debugging screen."))
         views.append(result)
         return views
+    }
+
+    private static func describe(_ d: PhoneDetails) -> String {
+        func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        var lines = [d.model, "Android \(d.android), security update \(d.patch)"]
+        if d.storageTotal > 0 { lines.append("Storage: \(size(d.storageTotal - d.storageUsed)) free of \(size(d.storageTotal))") }
+        if d.memoryTotal > 0 { lines.append("Memory: \(size(d.memoryFree)) free of \(size(d.memoryTotal))") }
+        if let c = d.batteryCelsius { lines.append("Battery temperature: \(String(format: "%.1f", c)) °C") }
+        return lines.joined(separator: "\n")
     }
 
     private func privacy() -> [NSView] {

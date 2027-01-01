@@ -11,6 +11,9 @@ protocol MirrorScreenDelegate: AnyObject {
 /// Shows the phone's screen, and turns the mouse, trackpad and keyboard into touches and typing.
 final class MirrorScreenView: NSView, NSTextInputClient {
     weak var session: ScrcpySession?
+    /// Shows the phone without letting clicks or typing reach it.
+    var isWatchOnly = false
+    private var input: ScrcpySession? { isWatchOnly ? nil : session }
     weak var interactionDelegate: MirrorScreenDelegate?
 
     private let displayLayer = AVSampleBufferDisplayLayer()
@@ -84,7 +87,7 @@ final class MirrorScreenView: NSView, NSTextInputClient {
     // MARK: Mouse
 
     private func videoPoint(_ p: NSPoint) -> (x: Int, y: Int)? {
-        guard let size = session?.videoSize else { return nil }
+        guard let size = input?.videoSize else { return nil }
         return Viewport(viewWidth: Double(bounds.width), viewHeight: Double(bounds.height), videoWidth: size.width, videoHeight: size.height)
             .videoPoint(x: Double(p.x), y: Double(p.y))
     }
@@ -95,23 +98,23 @@ final class MirrorScreenView: NSView, NSTextInputClient {
         window?.makeFirstResponder(self)
         guard let p = videoPoint(location(event)) else { return }
         pressing = true
-        session?.touch(.down, at: p)
+        input?.touch(.down, at: p)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard pressing, let p = videoPoint(location(event)) else { return }
-        session?.touch(.move, at: p)
+        input?.touch(.move, at: p)
     }
 
     override func mouseUp(with event: NSEvent) {
         guard pressing, let p = videoPoint(location(event)) else { return }
         pressing = false
-        session?.touch(.up, at: p)
+        input?.touch(.up, at: p)
     }
 
     override func rightMouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        session?.backOrScreenOn()
+        input?.backOrScreenOn()
     }
 
     // MARK: Trackpad
@@ -138,7 +141,7 @@ final class MirrorScreenView: NSView, NSTextInputClient {
         guard let v = videoPoint(p) else { return }
         let unit = event.hasPreciseScrollingDeltas ? 0.1 : 1.0 // trackpads report points, wheels report notches
         let h = Double(event.scrollingDeltaX) * unit, vertical = Double(event.scrollingDeltaY) * unit
-        if h != 0 || vertical != 0 { session?.scroll(at: v, h: h, v: vertical) }
+        if h != 0 || vertical != 0 { input?.scroll(at: v, h: h, v: vertical) }
     }
 
     private func beginSwipe(at p: NSPoint) {
@@ -146,18 +149,18 @@ final class MirrorScreenView: NSView, NSTextInputClient {
         let inset = bounds.width * 0.1
         let start = NSPoint(x: max(inset, min(bounds.width - inset, p.x)), y: p.y)
         swipe = start
-        if let v = videoPoint(start) { session?.touch(.down, at: v) }
+        if let v = videoPoint(start) { input?.touch(.down, at: v) }
     }
 
     private func moveSwipe(by event: NSEvent) {
         guard var p = swipe else { return }
         p.x = max(1, min(bounds.width - 1, p.x + event.scrollingDeltaX))
         swipe = p
-        if let v = videoPoint(p) { session?.touch(.move, at: v) }
+        if let v = videoPoint(p) { input?.touch(.move, at: v) }
     }
 
     private func endSwipe() {
-        if let p = swipe, let v = videoPoint(p) { session?.touch(.up, at: v) }
+        if let p = swipe, let v = videoPoint(p) { input?.touch(.up, at: v) }
         swipe = nil
         swipeAllowed = false
     }
@@ -181,19 +184,19 @@ final class MirrorScreenView: NSView, NSTextInputClient {
         guard let c = pinchCenter,
               let a = videoPoint(NSPoint(x: c.x - pinchDistance / 2, y: c.y)),
               let b = videoPoint(NSPoint(x: c.x + pinchDistance / 2, y: c.y)) else { return }
-        session?.touch(action, at: a)
-        session?.touch(action, at: b, pointer: ScrcpySession.secondFinger)
+        input?.touch(action, at: a)
+        input?.touch(action, at: b, pointer: ScrcpySession.secondFinger)
     }
 
     // MARK: Keyboard
 
     private static let ctrl: UInt32 = 0x3000
-    @objc func paste(_ sender: Any?) { interactionDelegate?.mirrorScreenDidPaste() }
-    @objc func copy(_ sender: Any?) { session?.press(278) }
-    @objc func cut(_ sender: Any?) { session?.press(277) }
-    @objc override func selectAll(_ sender: Any?) { session?.press(29, meta: Self.ctrl) }
-    @objc func undo(_ sender: Any?) { session?.press(54, meta: Self.ctrl) }
-    @objc func redo(_ sender: Any?) { session?.press(54, meta: Self.ctrl | 0x41) }
+    @objc func paste(_ sender: Any?) { if !isWatchOnly { interactionDelegate?.mirrorScreenDidPaste() } }
+    @objc func copy(_ sender: Any?) { input?.press(278) }
+    @objc func cut(_ sender: Any?) { input?.press(277) }
+    @objc override func selectAll(_ sender: Any?) { input?.press(29, meta: Self.ctrl) }
+    @objc func undo(_ sender: Any?) { input?.press(54, meta: Self.ctrl) }
+    @objc func redo(_ sender: Any?) { input?.press(54, meta: Self.ctrl | 0x41) }
 
     /// macOS key codes to Android key codes, for keys that aren't text.
     private static let keys: [UInt16: UInt32] = [
@@ -202,7 +205,7 @@ final class MirrorScreenView: NSView, NSTextInputClient {
     ]
 
     override func keyDown(with event: NSEvent) {
-        guard let session = session else { return }
+        guard let session = input else { return }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if mods.contains(.command) { super.keyDown(with: event); return }
         if composing.length == 0, let code = Self.keys[event.keyCode] {
@@ -236,9 +239,9 @@ final class MirrorScreenView: NSView, NSTextInputClient {
         guard !text.isEmpty else { return }
         // Android can type Latin letters directly. Anything else has to be pasted.
         if text.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value < 0x180 && $0.value != 127 }) {
-            session?.type(text)
+            input?.type(text)
         } else {
-            session?.setClipboard(text, paste: true)
+            input?.setClipboard(text, paste: true)
         }
     }
 
@@ -261,7 +264,7 @@ final class MirrorScreenView: NSView, NSTextInputClient {
     // MARK: Dropping files
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard session != nil else { return [] }
+        guard input != nil else { return [] }
         dropBorder.isHidden = false
         return .copy
     }

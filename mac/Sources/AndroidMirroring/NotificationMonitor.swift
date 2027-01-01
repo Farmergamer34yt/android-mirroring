@@ -34,6 +34,9 @@ struct AndroidNotificationItem: Equatable {
     var actions: [Action] = []
     var history: [HistoryLine] = []
 
+    /// A one-time sign-in code in the text.
+    var code: String? { CodeDetector.find(in: body) }
+
     var fingerprint: String { "\(key)|\(title)|\(body)" }
 
     /// From the Connector.
@@ -100,6 +103,8 @@ final class NotificationMonitor: NSObject, UNUserNotificationCenterDelegate {
     private var primed = false
     private var isPolling = false
 
+    private static let categoryCode = "phone.code"
+    private static let actionCopy = "copy"
     private static let categoryReply = "phone.reply"
     private static let actionReply = "reply"
     private static let actionClear = "clear"
@@ -111,7 +116,9 @@ final class NotificationMonitor: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
         let reply = UNTextInputNotificationAction(identifier: Self.actionReply, title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Message")
         let clear = UNNotificationAction(identifier: Self.actionClear, title: "Clear on Phone", options: [])
+        let copy = UNNotificationAction(identifier: Self.actionCopy, title: "Copy Code", options: [])
         center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.categoryCode, actions: [copy, clear], intentIdentifiers: [], options: []),
             UNNotificationCategory(identifier: Self.categoryReply, actions: [reply, clear], intentIdentifiers: [], options: [])
         ])
         NotificationCenter.default.addObserver(self, selector: #selector(refreshPermission), name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -280,7 +287,16 @@ final class NotificationMonitor: NSObject, UNUserNotificationCenterDelegate {
 
     // MARK: Banners
 
+    /// Marked as private, so that clipboard histories don't keep it and it isn't sent back to the phone.
+    static func copyCode(_ code: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(code, forType: .string)
+        pb.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    }
+
     private func announce(_ item: AndroidNotificationItem) {
+        if Prefs.autoCopyCodes, !item.isSilent, let code = item.code { Self.copyCode(code) }
         if item.isRinging {
             guard !Prefs.mutedPackages.contains(item.packageName) else { return }
             FloatingBannerManager.shared.show(BannerContent(
@@ -292,7 +308,8 @@ final class NotificationMonitor: NSObject, UNUserNotificationCenterDelegate {
                 ], staysUntilRemoved: true))
             return
         }
-        guard Prefs.bannersEnabled, !item.isSilent, !item.isLive, !Prefs.mutedPackages.contains(item.packageName) else { return }
+        guard Prefs.bannersEnabled, !item.isSilent, !item.isLive, !Prefs.mutedPackages.contains(item.packageName),
+              Date() >= Prefs.bannersPausedUntil else { return }
         deliver(item)
     }
 
@@ -302,6 +319,7 @@ final class NotificationMonitor: NSObject, UNUserNotificationCenterDelegate {
                 tag: item.key, icon: AppIconRenderer.shared.iconImage(for: item.packageName, size: 42),
                 title: item.title, meta: item.appName, body: item.body,
                 onClick: { [weak self] in self?.onOpen?(item) })
+            if let code = item.code { banner.buttons = [BannerButton(title: "Copy \(code)", action: { Self.copyCode(code) })] }
             if item.canReply { banner.onReply = { [weak self] text in self?.reply(to: item.key, text: text) } }
             FloatingBannerManager.shared.show(banner)
             return
@@ -313,7 +331,8 @@ final class NotificationMonitor: NSObject, UNUserNotificationCenterDelegate {
         content.sound = .default
         content.threadIdentifier = item.packageName
         content.userInfo = ["key": item.key]
-        if item.canReply { content.categoryIdentifier = Self.categoryReply }
+        if item.code != nil { content.categoryIdentifier = Self.categoryCode }
+        else if item.canReply { content.categoryIdentifier = Self.categoryReply }
         if let url = AppIconRenderer.shared.writeAttachmentPNG(for: item.packageName),
            let attachment = try? UNNotificationAttachment(identifier: "icon", url: url, options: nil) {
             content.attachments = [attachment]
@@ -330,11 +349,14 @@ final class NotificationMonitor: NSObject, UNUserNotificationCenterDelegate {
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let key = response.notification.request.content.userInfo["key"] as? String ?? ""
         let identifier = response.actionIdentifier
+        let codeText = response.notification.request.content.body
         let text = (response as? UNTextInputNotificationResponse)?.userText ?? ""
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             if identifier == Self.actionReply {
                 self.reply(to: key, text: text)
+            } else if identifier == Self.actionCopy {
+                if let code = CodeDetector.find(in: codeText) { Self.copyCode(code) }
             } else if let item = self.items.first(where: { $0.key == key }) {
                 if identifier == Self.actionClear { self.clear(item) }
                 else if identifier == UNNotificationDefaultActionIdentifier { self.onOpen?(item) }

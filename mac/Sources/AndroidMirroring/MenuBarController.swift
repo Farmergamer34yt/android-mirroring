@@ -59,11 +59,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             add(menu, "Previous Track", #selector(previousTrack))
         }
         let all = dm.notifications.items
+        if let recent = all.first(where: { $0.code != nil && Date().timeIntervalSince($0.date ?? .distantPast) < 600 }), let code = recent.code {
+            menu.addItem(.separator())
+            add(menu, "Copy Code \(code)", #selector(copyCode(_:))).representedObject = code
+        }
         section(menu, "Happening Now", all.filter { $0.isLive })
         section(menu, "Notifications", Array(all.filter { !$0.isLive && !$0.isSilent }.prefix(6)))
         menu.addItem(.separator())
         add(menu, "Show Phone", #selector(showPhone))
         add(menu, "Messages and Notifications", #selector(showMessages))
+        if dm.activeDevice != nil { add(menu, "Phone Files", #selector(showFiles)) }
+        add(menu, Date() < Prefs.bannersPausedUntil ? "Resume Banners" : "Pause Banners for an Hour", #selector(pauseBanners))
         if connector.isConnected { add(menu, connector.isRinging ? "Stop Ringing" : "Ring My Phone", #selector(ring)) }
         else if dm.activeDevice != nil { add(menu, "Set Up the Connector…", #selector(setUp)) }
         if dm.isManuallyDisconnected { add(menu, "Reconnect", #selector(reconnect)) }
@@ -101,6 +107,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         guard let key = sender.representedObject as? String,
               let n = DeviceManager.shared.notifications.items.first(where: { $0.key == key }) else { return }
         DeviceManager.shared.notifications.onOpen?(n)
+    }
+    @objc private func copyCode(_ sender: NSMenuItem) {
+        if let code = sender.representedObject as? String { NotificationMonitor.copyCode(code) }
+    }
+    @objc private func showFiles() { FileBrowserController.present() }
+    @objc private func pauseBanners() {
+        Prefs.bannersPausedUntil = Date() < Prefs.bannersPausedUntil ? .distantPast : Date().addingTimeInterval(3600)
     }
     @objc private func playPause() { ConnectorManager.shared.request("media.control", ["action": "toggle"]) }
     @objc private func nextTrack() { ConnectorManager.shared.request("media.control", ["action": "next"]) }

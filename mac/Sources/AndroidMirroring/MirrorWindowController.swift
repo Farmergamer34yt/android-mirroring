@@ -3,7 +3,7 @@ import CoreMedia
 import MirrorCore
 
 /// The phone window: the mirrored screen, a toolbar that appears at the top, and the pairing screens.
-final class MirrorWindowController: NSWindowController, NSWindowDelegate, ScrcpySessionDelegate, MirrorScreenDelegate, MessagingDockDelegate {
+final class MirrorWindowController: NSWindowController, NSWindowDelegate, ScrcpySessionDelegate, MirrorScreenDelegate, MessagingDockDelegate, NSMenuItemValidation {
     var onVisibilityChanged: (() -> Void)?
     var onOpenLauncher: (() -> Void)?
     var onOpenMessages: (() -> Void)?
@@ -30,6 +30,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
 
     private let deviceTitleLabel = NSTextField(labelWithString: Branding.appName)
     private var moreBtn: HoverIconButton!
+    private var recordBtn: HoverIconButton!
 
     // Shown in place of the phone's screen while there's no connection.
     private let nearbyContainer = NSView()
@@ -52,6 +53,9 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
     private var session: ScrcpySession?
     private let clipboard = ClipboardSync()
     private var isConnected = false
+    private var recorder: ScreenRecorder?
+    /// Kept after it stops, so that quitting can wait for the file to be finished.
+    private var lastRecorder: ScreenRecorder?
     /// Turned off by hand for this session, or by the setting.
     private var isPhoneScreenOff = false
     private var isAlwaysOnTop = false
@@ -127,8 +131,9 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
         let home = HoverIconButton(symbol: "circle.circle", tooltip: "Home Screen (⌘1)", target: self, action: #selector(actionHome))
         let recents = HoverIconButton(symbol: "square.on.square", tooltip: "App Switcher (⌘2)", target: self, action: #selector(actionRecents))
         let search = HoverIconButton(symbol: "magnifyingglass", tooltip: "Search Apps (⌘3)", target: self, action: #selector(actionSearch))
+        recordBtn = HoverIconButton(symbol: "record.circle", tooltip: "Record Screen (⌥⌘R)", target: self, action: #selector(actionToggleRecording))
         moreBtn = HoverIconButton(symbol: "ellipsis.circle", tooltip: "More", target: self, action: #selector(showMoreMenu(_:)))
-        let rightStack = NSStackView(views: [back, home, recents, search, moreBtn])
+        let rightStack = NSStackView(views: [back, home, recents, search, recordBtn, moreBtn])
         rightStack.orientation = .horizontal
         rightStack.spacing = 2
 
@@ -592,6 +597,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
         var options = ScrcpySession.Options()
         options.audio = Prefs.audio
         options.highQuality = Prefs.highQuality
+        options.maxFPS = Prefs.maxFPS
         options.turnScreenOffOnClose = Prefs.phoneScreenOff
         let s = ScrcpySession(device: device, options: options)
         s.isAudioMuted = isAudioMuted
@@ -605,11 +611,13 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
         retryWork?.cancel()
         retryWork = nil
         clipboard.stop()
+        stopRecording()
         session?.stop() // the phone's screen comes back by itself
         session = nil
         isConnected = false
         isPhoneScreenOff = false
         screenView.session = nil
+        screenView.isWatchOnly = false
         screenView.clearScreen()
         statusOverlay.isHidden = false
         deviceTitleLabel.stringValue = Branding.appName
@@ -708,6 +716,7 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
     @objc func actionVolumeDown() { session?.press(25) }
     @objc func actionLock() { session?.press(26) }
     @objc func actionMessages() { onOpenMessages?() }
+    @objc func actionFiles() { FileBrowserController.present() }
     @objc func actionSettings() { onOpenSettings?() }
     @objc func actionReconnect() { failures = 0; DeviceManager.shared.reconnect() }
     @objc func actionDisconnect() { DeviceManager.shared.disconnectCurrentDevice() }
@@ -750,6 +759,82 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
         ADBTool.shared.takeScreenshot(serial: dev.serial) { [weak self] url in
             self?.showToast(url == nil ? "Couldn't take a screenshot" : "Screenshot saved to your desktop")
         }
+    }
+
+    @objc func actionCopyScreenshot() {
+        guard let dev = DeviceManager.shared.activeDevice else { return }
+        ADBTool.shared.captureScreen(serial: dev.serial) { [weak self] png in
+            guard let png = png else { self?.showToast("Couldn't take a screenshot"); return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setData(png, forType: .png)
+            self?.showToast("Screenshot copied")
+        }
+    }
+
+    /// For demonstrations: the picture stays live, but clicks and typing don't reach the phone.
+    @objc func actionToggleWatchOnly() {
+        guard isConnected else { return }
+        screenView.isWatchOnly.toggle()
+        showToast(screenView.isWatchOnly ? "Watch Only: clicks and typing are off" : "Clicks and typing are on")
+    }
+
+    @objc func actionToggleRecording() {
+        if recorder != nil { stopRecording(); return }
+        guard isConnected, let session = session else { return }
+        guard let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first else { return }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let base = "Phone Recording \(df.string(from: Date()))"
+        let r = ScreenRecorder { part in
+            SharedFile.uniqueURL(in: movies, name: part == 1 ? "\(base).mov" : "\(base) part \(part).mov")
+        }
+        recorder = r
+        lastRecorder = r
+        session.recorder = r
+        updateRecordButton()
+        showToast(Prefs.audio ? "Recording the screen and sound" : "Recording the screen")
+    }
+
+    private func stopRecording() {
+        guard let r = recorder else { return }
+        recorder = nil
+        session?.recorder = nil
+        updateRecordButton()
+        r.finish { files, error in
+            DispatchQueue.main.async {
+                guard let first = files.first else {
+                    FloatingBannerManager.shared.showMessage(title: "Nothing was recorded", body: error?.localizedDescription ?? "The phone didn't send a picture.")
+                    return
+                }
+                let name = files.count == 1 ? first.lastPathComponent : "\(files.count) files, one for each time the phone was turned"
+                FloatingBannerManager.shared.showMessage(
+                    title: error == nil ? "Recording saved to Movies" : "Recording stopped early, but was saved",
+                    body: error?.localizedDescription ?? name,
+                    onClick: { NSWorkspace.shared.activateFileViewerSelecting(files) })
+            }
+        }
+    }
+
+    /// For when the app is about to quit.
+    func waitForRecording() { lastRecorder?.wait() }
+
+    private func updateRecordButton() {
+        let on = recorder != nil
+        recordBtn.updateSymbol(on ? "stop.circle.fill" : "record.circle", tooltip: on ? "Stop Recording (⌥⌘R)" : "Record Screen (⌥⌘R)")
+        recordBtn.contentTintColor = on ? NSColor.systemRed : NSColor.white.withAlphaComponent(0.88)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(actionToggleRecording) {
+            item.title = recorder == nil ? "Record Screen" : "Stop Recording"
+            return isConnected
+        }
+        if item.action == #selector(actionToggleWatchOnly) {
+            item.state = screenView.isWatchOnly ? .on : .off
+            return isConnected
+        }
+        return true
     }
 
     /// Settings that only take effect when a session starts.
@@ -797,13 +882,17 @@ final class MirrorWindowController: NSWindowController, NSWindowDelegate, Scrcpy
         add("Notification Shade", #selector(actionNotifications), enabled: isConnected)
         add("Quick Settings", #selector(actionQuickSettings), enabled: isConnected)
         add("Take Screenshot", #selector(actionScreenshot), enabled: isConnected)
+        add("Copy Screenshot", #selector(actionCopyScreenshot), enabled: isConnected)
+        add(recorder == nil ? "Record Screen" : "Stop Recording", #selector(actionToggleRecording), enabled: isConnected)
         add("Rotate", #selector(actionRotate), enabled: isConnected)
         menu.addItem(.separator())
         add("Mute Phone Sound", #selector(actionToggleMute), on: isAudioMuted, enabled: isConnected && Prefs.audio)
         add("Phone's Own Screen Off", #selector(actionTogglePhoneScreen), on: isPhoneScreenOff, enabled: isConnected)
+        add("Watch Only", #selector(actionToggleWatchOnly), on: screenView.isWatchOnly, enabled: isConnected)
         add("Keep in Front", #selector(actionToggleAlwaysOnTop), on: isAlwaysOnTop)
         menu.addItem(.separator())
         add("Messages and Notifications", #selector(actionMessages))
+        add("Phone Files", #selector(actionFiles), enabled: DeviceManager.shared.activeDevice != nil)
         if DeviceManager.shared.activeDevice != nil && !ConnectorManager.shared.isConnected { add("Set Up the Connector…", #selector(actionSetUpConnector)) }
         add("Pair New Phone…", #selector(actionShowQRPairing))
         if DeviceManager.shared.isManuallyDisconnected { add("Reconnect", #selector(actionReconnect)) }

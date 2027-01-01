@@ -27,7 +27,9 @@ final class DeviceManager: NearbyDiscoveryDelegate {
     private var pollTimer: Timer?
     private var batteryTimer: Timer?
     private var isPolling = false
-    private var triedSavedAddress = false
+    private var lastSavedAttempt = Date.distantPast
+    private var isPairing = false
+    private var batteryWatch = BatteryWatch()
     /// While pairing another phone, the ones that were already here are left alone.
     private var ignoredWhilePairing = Set<String>()
     /// Looked up once per transport, on the polling queue only.
@@ -63,8 +65,12 @@ final class DeviceManager: NearbyDiscoveryDelegate {
     func pollForDevices() {
         guard !isManuallyDisconnected, !isPolling else { return }
         isPolling = true
-        let saved = !triedSavedAddress && activeDevice == nil ? Prefs.savedWiFiAddress : nil
-        triedSavedAddress = true
+        // Tried again now and then, so the phone connects by itself when it's back on this network.
+        var saved: String?
+        if activeDevice == nil, !isPairing, Date().timeIntervalSince(lastSavedAttempt) > 30 {
+            saved = Prefs.savedWiFiAddress
+            lastSavedAttempt = Date()
+        }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
             if let address = saved { _ = ADBTool.shared.connect(address, timeout: 4) }
@@ -113,9 +119,11 @@ final class DeviceManager: NearbyDiscoveryDelegate {
         activeDevice = device
         if let dev = device {
             isManuallyDisconnected = false
+            isPairing = false
             ignoredWhilePairing.removeAll()
             if previous?.serial != dev.serial {
                 battery = nil
+                batteryWatch = BatteryWatch()
                 notifications.start(serial: dev.serial)
                 AndroidMessageStore.shared.start(serial: dev.serial)
                 ConnectorManager.shared.start(serial: dev.serial)
@@ -146,7 +154,7 @@ final class DeviceManager: NearbyDiscoveryDelegate {
 
     func reconnect() {
         isManuallyDisconnected = false
-        triedSavedAddress = false
+        lastSavedAttempt = .distantPast
         postUpdate()
         pollForDevices()
     }
@@ -155,11 +163,13 @@ final class DeviceManager: NearbyDiscoveryDelegate {
 
     func beginPairing() {
         isManuallyDisconnected = false
+        isPairing = true
         ignoredWhilePairing = Set(knownDevices.map { $0.serial })
         if activeDevice != nil { setActiveDevice(nil) }
     }
 
     func cancelPairing() {
+        isPairing = false
         ignoredWhilePairing.removeAll()
         pollForDevices()
     }
@@ -222,6 +232,9 @@ final class DeviceManager: NearbyDiscoveryDelegate {
     private func setBattery(_ state: BatteryState?) {
         guard state != battery else { return }
         battery = state
+        if let s = state, let percent = batteryWatch.warning(for: s), Prefs.batteryAlerts {
+            FloatingBannerManager.shared.showMessage(title: "Phone battery at \(percent)%", body: "Connect \(activeDevice?.model ?? "your phone") to its charger.")
+        }
         postUpdate()
     }
 

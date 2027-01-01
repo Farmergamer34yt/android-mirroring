@@ -16,6 +16,7 @@ final class ScrcpySession {
     struct Options {
         var audio = true
         var highQuality = true
+        var maxFPS = 60
         var turnScreenOffOnClose = false
         /// Opens this app on a display of its own instead of mirroring the phone's screen.
         var app: (package: String, display: Scrcpy.NewDisplay)?
@@ -32,6 +33,7 @@ final class ScrcpySession {
     private var control: LoopbackSocket?
     private var size = (width: 0, height: 0)
     private var lastError = ""
+    private var activeRecorder: ScreenRecorder?
 
     private let writer = DispatchQueue(label: "mirror.control", qos: .userInteractive)
     private let audioPlayer = AudioPlayer()
@@ -50,6 +52,17 @@ final class ScrcpySession {
     var isAudioMuted: Bool {
         get { audioPlayer.isMuted }
         set { audioPlayer.isMuted = newValue }
+    }
+
+    /// Set to record this session, or nil to stop feeding the recorder.
+    var recorder: ScreenRecorder? {
+        get { lock.lock(); defer { lock.unlock() }; return activeRecorder }
+        set {
+            lock.lock()
+            activeRecorder = newValue
+            lock.unlock()
+            if newValue != nil { resetVideo() } // a movie has to begin with a key frame
+        }
     }
 
     func start() { spawn("mirror.video") { [self] in run() } }
@@ -125,7 +138,7 @@ final class ScrcpySession {
 
         let arguments = Scrcpy.serverArguments(
             scid: scid, audio: options.audio, maxSize: options.highQuality ? 1920 : 1280,
-            bitRate: options.highQuality ? 12_000_000 : 4_000_000, maxFPS: 60,
+            bitRate: options.highQuality ? 12_000_000 : 4_000_000, maxFPS: options.maxFPS,
             turnScreenOffOnClose: options.turnScreenOffOnClose, newDisplay: options.app?.display)
         let command = "CLASSPATH=\(jar) app_process / com.genymobile.scrcpy.Server \(Scrcpy.version) " + arguments.joined(separator: " ")
         guard let server = launch(adb.adbPath, ["-s", device.serial, "shell", command]) else {
@@ -208,9 +221,12 @@ final class ScrcpySession {
                     connected = true
                     DispatchQueue.main.async { self.delegate?.sessionDidConnect(self) }
                 }
-            case .config(let n), .media(_, _, let n):
+            case .config(let n):
                 guard n > 0, n < 32 << 20, let packet = s.read(n) else { return }
-                decode(packet)
+                decode(packet, ptsMicros: 0, keyFrame: false)
+            case .media(let pts, let key, let n):
+                guard n > 0, n < 32 << 20, let packet = s.read(n) else { return }
+                decode(packet, ptsMicros: pts, keyFrame: key)
             }
         }
     }
@@ -224,7 +240,7 @@ final class ScrcpySession {
         if changed { DispatchQueue.main.async { self.delegate?.session(self, didUpdateVideoSize: w, height: h) } }
     }
 
-    private func decode(_ packet: Data) {
+    private func decode(_ packet: Data, ptsMicros: UInt64, keyFrame: Bool) {
         var avcc = Data(capacity: packet.count + 16)
         var newParameters = false
         for unit in Scrcpy.nalUnits(packet) {
@@ -237,6 +253,10 @@ final class ScrcpySession {
             }
         }
         if newParameters, let s = sps, let p = pps { format = makeFormat(s, p) ?? format }
+        if !avcc.isEmpty, let r = recorder, let s = sps, let p = pps {
+            let picture = videoSize
+            r.video(avcc, sps: s, pps: p, width: picture.width, height: picture.height, ptsMicros: ptsMicros, keyFrame: keyFrame)
+        }
         guard !avcc.isEmpty, let f = format, let sample = makeSample(avcc, f) else { return }
         DispatchQueue.main.async { self.delegate?.session(self, didProduceSampleBuffer: sample) }
     }
@@ -290,9 +310,10 @@ final class ScrcpySession {
             switch header {
             case .session: continue
             case .config(let n): guard n >= 0, n < 1 << 20, s.read(n) != nil else { return }
-            case .media(_, _, let n):
+            case .media(let pts, _, let n):
                 guard n > 0, n < 4 << 20, let pcm = s.read(n) else { return }
                 audioPlayer.enqueueRawPCM(pcm)
+                recorder?.audio(pcm, ptsMicros: pts)
             }
         }
     }

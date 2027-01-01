@@ -10,7 +10,8 @@ enum Prefs {
             "AudioForwardingEnabled": true, "PhoneHeight": 720.0, "OpenAtLaunch": "phone",
             "BannerStyle": "app", "ShowMenuBarItem": true, "KeepRunning": false, "RequireUnlock": false,
             "SyncClipboard": true, "HighQuality": true, "WindowAppearanceMode": "system",
-            "SaveMessagesOnMac": true, "MutedPackages": [String]()
+            "SaveMessagesOnMac": true, "MutedPackages": [String](),
+            "MaxFrameRate": 60, "BatteryAlerts": true, "AutoCopyCodes": false
         ])
     }
 
@@ -34,6 +35,12 @@ enum Prefs {
         get { Set(d.stringArray(forKey: "MutedPackages") ?? []) }
         set { d.set(newValue.sorted(), forKey: "MutedPackages") }
     }
+    /// 30, 60 or 120.
+    static var maxFPS: Int { get { d.integer(forKey: "MaxFrameRate") } set { d.set(newValue, forKey: "MaxFrameRate") } }
+    static var batteryAlerts: Bool { get { d.bool(forKey: "BatteryAlerts") } set { d.set(newValue, forKey: "BatteryAlerts") } }
+    static var autoCopyCodes: Bool { get { d.bool(forKey: "AutoCopyCodes") } set { d.set(newValue, forKey: "AutoCopyCodes") } }
+    /// Not saved, so a pause never outlives the app.
+    static var bannersPausedUntil = Date.distantPast
     static var savedWiFiAddress: String? { get { d.string(forKey: "SavedWirelessADBAddress") } set { d.set(newValue, forKey: "SavedWirelessADBAddress") } }
     /// Phones for which setting up the Connector has already been offered.
     static var offeredConnector: Set<String> {
@@ -45,5 +52,5 @@ enum Prefs {
 enum Branding {
     /// The app's name comes from Info.plist, so renaming the app is a one-line change in config.sh.
     static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Android Mirroring"
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.0"
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "3.1"
 }
