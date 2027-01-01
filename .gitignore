@@ -1,0 +1,11 @@
+.DS_Store
+mac/.build/
+mac/.tools/
+mac/build/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.p12
+*.jks
+!android/signing/preview.jks

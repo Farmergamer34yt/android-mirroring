@@ -1,0 +1,49 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  connector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Test and build the Connector
+        working-directory: android
+        run: ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Connector
+          path: android/app/build/outputs/apk/release/app-release.apk
+
+  mac:
+    needs: connector
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Connector
+          path: apk
+      - run: mv apk/app-release.apk mac/Resources/Connector.apk
+      - name: Test
+        working-directory: mac
+        run: swift test
+      - name: Build the app and DMG
+        working-directory: mac
+        run: ./build.sh --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mac app
+          path: mac/build/*.dmg

@@ -1,0 +1,17 @@
+This app includes software made by others.
+
+scrcpy-server 5.2
+  Copyright (C) 2018 Genymobile, Copyright (C) 2018-2026 Romain Vimont
+  Licensed under the Apache License, Version 2.0. The full text is in scrcpy-LICENSE.txt.
+  https://github.com/Genymobile/scrcpy
+
+adb (Android Debug Bridge)
+  Copyright (C) The Android Open Source Project
+  Source code licensed under the Apache License, Version 2.0.
+  https://android.googlesource.com/platform/packages/modules/adb/
+
+Kotlin standard library, in the Connector
+  Copyright 2010-2026 JetBrains s.r.o. and Kotlin Programming Language contributors
+  Licensed under the Apache License, Version 2.0.
+
+Android is a trademark of Google LLC.

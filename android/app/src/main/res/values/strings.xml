@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mirroring Connector</string>
+    <string name="share_label">Send to Mac</string>
+    <string name="status_connected">Connected to your Mac</string>
+    <string name="status_waiting">Waiting for your Mac</string>
+    <string name="status_waiting_detail">Open the mirroring app on your Mac. It connects over USB or Wi-Fi.</string>
+    <string name="status_connected_detail">Notifications, messages and calls are showing on your Mac.</string>
+    <string name="status_setup">Finish setting up</string>
+    <string name="status_setup_detail">Turn on notification access below. The connector runs only while it\'s on.</string>
+    <string name="step_notifications">Notification access</string>
+    <string name="step_notifications_detail">Shows notifications on your Mac and lets you reply. Required.</string>
+    <string name="step_messages">Text messages</string>
+    <string name="step_messages_detail">Read and send SMS from your Mac.</string>
+    <string name="step_contacts">Contacts</string>
+    <string name="step_contacts_detail">Shows names instead of numbers.</string>
+    <string name="step_calls">Calls</string>
+    <string name="step_calls_detail">Answer or decline from your Mac. The call\'s sound stays on your phone.</string>
+    <string name="step_wireless">Wireless debugging</string>
+    <string name="step_wireless_detail">Lets your Mac connect without a cable. In Developer options, turn on Wireless debugging, then choose “Pair device with QR code”.</string>
+    <string name="step_wireless_locked">First turn on Developer options: in About phone, tap Build number seven times. Then come back here.</string>
+    <string name="allow">Allow</string>
+    <string name="allowed">On</string>
+    <string name="open">Open</string>
+    <string name="open_settings">Open settings</string>
+    <string name="privacy">This app has no internet permission. What it reads goes only to a Mac that you\'ve allowed under USB or Wireless debugging.</string>
+    <string name="shared_now">Sent to your Mac</string>
+    <string name="shared_later">Will be sent when your Mac connects</string>
+    <string name="share_failed">Couldn\'t share this item</string>
+</resources>
